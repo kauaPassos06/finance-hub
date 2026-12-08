@@ -61,9 +61,10 @@ async function redisGet(key) {
     try { parsed = JSON.parse(parsed); } catch { break; }
     guard++;
   }
-  if (!parsed || typeof parsed !== 'object') parsed = { users: {}, expenses: [] };
+  if (!parsed || typeof parsed !== 'object') parsed = { users: {}, expenses: [], extras: [] };
   if (!parsed.users || typeof parsed.users !== 'object') parsed.users = {};
   if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
+  if (!Array.isArray(parsed.extras)) parsed.extras = [];
   return parsed;
 }
 
@@ -110,16 +111,20 @@ function calcUserStats(db, userId, month) {
     .filter(Boolean);
   const installmentsTotal = activeInstallments.reduce((s, p) => s + Number(p.amount || 0), 0);
 
+  const myExtras = (db.extras || []).filter(x => x.userId === userId && x.month === month);
+  const extraTotal = myExtras.reduce((s, x) => s + Number(x.amount || 0), 0);
+  const totalIncome = Number(u.salary || 0) + extraTotal;
+
   const myExp = db.expenses.filter(e => e.userId === userId && e.month === month);
   const spent = myExp.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const allowedToSpend = Math.max(0, Number(u.salary || 0) - fixedTotal - installmentsTotal - Number(u.saveGoal || 0));
-  const remaining = Number(u.salary || 0) > 0 ? allowedToSpend - spent : null;
+  const allowedToSpend = Math.max(0, totalIncome - fixedTotal - installmentsTotal - Number(u.saveGoal || 0));
+  const remaining = totalIncome > 0 ? allowedToSpend - spent : null;
 
   const byCat = {};
   for (const e of myExp) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
   const topCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
 
-  return { u, fixedTotal, installmentsTotal, activeInstallments, spent, allowedToSpend, remaining, count: myExp.length, topCats };
+  return { u, fixedTotal, installmentsTotal, activeInstallments, extraTotal, totalIncome, spent, allowedToSpend, remaining, count: myExp.length, topCats };
 }
 
 function parseAmount(raw) {
@@ -154,12 +159,17 @@ function parseExpenseText(text) {
 
 function formatUserSummary(st, month) {
   const lines = [`📊 *Resumo de ${st.u.name}* (${month})`];
-  if (st.u.salary > 0) {
-    lines.push(`💵 Salário: ${brl(st.u.salary)}`);
-    lines.push(`📌 Fixos: ${brl(st.fixedTotal)} | 💳 Parcelas: ${brl(st.installmentsTotal)} | 🐷 Guardar: ${brl(st.u.saveGoal)}`);
+  if (st.totalIncome > 0) {
+    lines.push(st.extraTotal > 0
+      ? `💵 Salário: ${brl(st.u.salary)} + ➕ Extra: ${brl(st.extraTotal)} (*${brl(st.totalIncome)}*)`
+      : `💵 Salário: ${brl(st.u.salary)}`);
+    const parts = [`📌 Fixos: ${brl(st.fixedTotal)}`];
+    if (st.installmentsTotal > 0) parts.push(`💳 Parcelas: ${brl(st.installmentsTotal)}`);
+    parts.push(`🐷 Guardar: ${brl(st.u.saveGoal)}`);
+    lines.push(parts.join(' | '));
     lines.push(`🎯 Livre p/ gastar no mês: *${brl(st.allowedToSpend)}*`);
   } else {
-    lines.push(`ℹ️ Configure seu salário com \`/salario 2000\` para ver sua margem livre.`);
+    lines.push(`ℹ️ Configure seu salário com \`/salario 2000\` (ou \`/extra 240\`) para ver sua margem livre.`);
   }
   lines.push(`🧾 Gasto variável (${st.count} itens): *${brl(st.spent)}*`);
   if (st.remaining != null) {
@@ -230,15 +240,15 @@ module.exports = async (req, res) => {
         `💰 *Bot Financeiro do Grupo*`,
         `Cada pessoa configura o seu e anota os gastos aqui normalmente:`,
         ``,
-        `• \`/salario 2000\` — define seu salário`,
+        `• \`/salario 2000\` — define seu salário fixo`,
+        `• \`/extra 240\` (ou \`/extra freela 240\`) — soma renda extra recebida no mês`,
         `• \`/fixo faculdade 380\` — adiciona gasto fixo mensal`,
         `• \`/fixos\` — vê seus fixos (\`/delfixo nome\` remove)`,
-        `• \`/parcela tenis 6x 80\` — adiciona parcelamento (ou \`/parcela fatura 1x 1026,60 2027-01\`)`,
-        `• \`/parcelas\` — vê parcelas ativas e próximos meses (\`/delparcela nome\` remove)`,
         `• \`/guardar 400\` ou \`/guardar 20%\` — meta para guardar/mês`,
         `• *Para anotar gasto:* só escreva \`uber 22\` ou \`farmacia 45,90\``,
-        `• \`/resumo\` (ou \`/resumo 2027-01\`) — seu resumo e quanto ainda pode gastar`,
+        `• \`/resumo\` — seu resumo e quanto ainda pode gastar`,
         `• \`/casal\` — resumo dos dois juntos`,
+        `• \`/pagarfatura\` — quita e zera seus gastos variáveis do mês`,
         `• \`/dica\` — análise rápida da IA`,
         `• \`/desfazer\` — apaga seu último gasto`
       ].join('\n');
@@ -253,12 +263,49 @@ module.exports = async (req, res) => {
     if (/^\/salario\s+/i.test(text)) {
       const val = parseAmount(text.replace(/^\/salario\s+/i, ''));
       if (!val) {
-        await sendTelegram(token, chatId, 'Use assim: `/salario 2000`');
+        await sendTelegram(token, chatId, 'Use assim: `/salario 1700`');
       } else {
         user.salary = val;
         await redisSet(dbKey, db);
         const st = calcUserStats(db, userId, month);
-        await sendTelegram(token, chatId, `✅ Salário de *${user.name}* salvo: *${brl(val)}*.\nLivre p/ gastar no mês: *${brl(st.allowedToSpend)}*.`);
+        await sendTelegram(token, chatId, `✅ Salário fixo de *${user.name}* salvo: *${brl(val)}*.\nLivre p/ gastar no mês: *${brl(st.allowedToSpend)}*.`);
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (/^\/extra\s+/i.test(text)) {
+      const body = text.replace(/^\/extra\s+/i, '').trim();
+      const onlyNum = parseAmount(body);
+      const parsed = onlyNum ? { desc: 'Renda extra', amount: onlyNum } : parseExpenseText(body);
+      if (!parsed) {
+        await sendTelegram(token, chatId, 'Use assim: `/extra 240` ou `/extra freela 240`');
+      } else {
+        db.extras.push({
+          id: 'x_' + Date.now(),
+          month,
+          date: getTodayStr(),
+          userId,
+          userName: user.name,
+          desc: parsed.desc,
+          amount: parsed.amount
+        });
+        await redisSet(dbKey, db);
+        const st = calcUserStats(db, userId, month);
+        await sendTelegram(token, chatId, `➕ Renda extra adicionada para *${user.name}*: *${brl(parsed.amount)}* (${parsed.desc}).\nTotal extra no mês: *${brl(st.extraTotal)}* | Nova margem livre: *${brl(st.remaining ?? st.allowedToSpend)}*.`);
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (/^\/(pagarfatura|zerar)$/i.test(text)) {
+      const myMonthExp = db.expenses.filter(e => e.userId === userId && e.month === month);
+      const totalCleared = myMonthExp.reduce((s, e) => s + Number(e.amount || 0), 0);
+      if (!myMonthExp.length) {
+        await sendTelegram(token, chatId, `ℹ️ *${user.name}*, você já está com os gastos variáveis zerados em ${month}.`);
+      } else {
+        db.expenses = db.expenses.filter(e => !(e.userId === userId && e.month === month));
+        await redisSet(dbKey, db);
+        const st = calcUserStats(db, userId, month);
+        await sendTelegram(token, chatId, `✅ *Fatura / Gastos quitados (${user.name})!*\n• ${myMonthExp.length} lançamentos zerados (total ${brl(totalCleared)}).\n• Sua margem livre voltou para *${brl(st.allowedToSpend)}*.`);
       }
       return res.status(200).json({ ok: true });
     }
@@ -406,7 +453,7 @@ module.exports = async (req, res) => {
         const lines = [`💑 *Resumo do Casal* (${targetMonth})\n`];
         for (const id of ids) {
           const st = calcUserStats(db, id, targetMonth);
-          totSal += Number(st.u.salary || 0);
+          totSal += st.totalIncome;
           totFix += st.fixedTotal;
           totInst += st.installmentsTotal;
           totSave += Number(st.u.saveGoal || 0);
@@ -414,8 +461,11 @@ module.exports = async (req, res) => {
           lines.push(`• *${st.u.name}:* gastou ${brl(st.spent)}${st.remaining != null ? ` (restam ${brl(st.remaining)})` : ''}`);
         }
         const totFree = Math.max(0, totSal - totFix - totInst - totSave);
-        lines.push(`\n💵 Renda somada: ${brl(totSal)}`);
-        lines.push(`📌 Fixos: ${brl(totFix)} | 💳 Parcelas: ${brl(totInst)} | 🐷 Guardar: ${brl(totSave)}`);
+        lines.push(`\n💵 Renda somada (salário + extras): ${brl(totSal)}`);
+        const cParts = [`📌 Fixos: ${brl(totFix)}`];
+        if (totInst > 0) cParts.push(`💳 Parcelas: ${brl(totInst)}`);
+        cParts.push(`🐷 Guardar: ${brl(totSave)}`);
+        lines.push(cParts.join(' | '));
         lines.push(`🧾 Gasto variável total: *${brl(totSpent)}*`);
         if (totSal > 0) lines.push(`✅ Saldo livre do casal: *${brl(totFree - totSpent)}*`);
         await sendTelegram(token, chatId, lines.join('\n'));
