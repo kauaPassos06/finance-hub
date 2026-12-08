@@ -43,8 +43,14 @@ async function redisGet(key) {
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || `Redis GET HTTP ${r.status}`);
   if (!j.result) return { users: {}, expenses: [] };
-  const parsed = typeof j.result === 'string' ? JSON.parse(j.result) : j.result;
-  if (!parsed.users) parsed.users = {};
+  let parsed = j.result;
+  let guard = 0;
+  while (typeof parsed === 'string' && guard < 3) {
+    try { parsed = JSON.parse(parsed); } catch { break; }
+    guard++;
+  }
+  if (!parsed || typeof parsed !== 'object') parsed = { users: {}, expenses: [] };
+  if (!parsed.users || typeof parsed.users !== 'object') parsed.users = {};
   if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
   return parsed;
 }
@@ -52,10 +58,10 @@ async function redisGet(key) {
 async function redisSet(key, data) {
   const { url, token } = getRedisCreds();
   if (!url || !token) throw new Error('Banco Redis não configurado na Vercel.');
-  const r = await fetch(`${url}/set/${encodeURIComponent(key)}`, {
+  const r = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(JSON.stringify(data)),
+    body: JSON.stringify(['SET', key, JSON.stringify(data)]),
     signal: AbortSignal.timeout(6000)
   });
   if (!r.ok) throw new Error(`Redis SET HTTP ${r.status}`);
