@@ -90,17 +90,18 @@ async function sendTelegram(token, chatId, text) {
 
 function ensureUser(db, userId, firstName) {
   if (!db.users[userId]) {
-    db.users[userId] = { name: firstName || 'Usuário', salary: 0, saveGoal: 0, fixed: [], installments: [] };
+    db.users[userId] = { name: firstName || 'Usuário', salary: 0, saveGoal: 0, vrLimit: 0, fixed: [], installments: [] };
   } else if (firstName) {
     db.users[userId].name = firstName;
   }
   if (!Array.isArray(db.users[userId].fixed)) db.users[userId].fixed = [];
   if (!Array.isArray(db.users[userId].installments)) db.users[userId].installments = [];
+  if (typeof db.users[userId].vrLimit !== 'number') db.users[userId].vrLimit = 0;
   return db.users[userId];
 }
 
 function calcUserStats(db, userId, month) {
-  const u = db.users[userId] || { name: 'Usuário', salary: 0, saveGoal: 0, fixed: [], installments: [] };
+  const u = db.users[userId] || { name: 'Usuário', salary: 0, saveGoal: 0, vrLimit: 0, fixed: [], installments: [] };
   const fixedTotal = (u.fixed || []).reduce((s, f) => s + Number(f.amount || 0), 0);
   const activeInstallments = (u.installments || [])
     .map(p => {
@@ -115,8 +116,14 @@ function calcUserStats(db, userId, month) {
   const extraTotal = myExtras.reduce((s, x) => s + Number(x.amount || 0), 0);
   const totalIncome = Number(u.salary || 0) + extraTotal;
 
-  const myExp = db.expenses.filter(e => e.userId === userId && e.month === month);
+  const myAllExp = db.expenses.filter(e => e.userId === userId && e.month === month);
+  const myExp = myAllExp.filter(e => !e.isVr);
+  const myVrExp = myAllExp.filter(e => e.isVr);
   const spent = myExp.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const vrSpent = myVrExp.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const vrLimit = Number(u.vrLimit || 0);
+  const vrRemaining = vrLimit > 0 ? vrLimit - vrSpent : null;
+
   const allowedToSpend = Math.max(0, totalIncome - fixedTotal - installmentsTotal - Number(u.saveGoal || 0));
   const remaining = totalIncome > 0 ? allowedToSpend - spent : null;
 
@@ -124,7 +131,7 @@ function calcUserStats(db, userId, month) {
   for (const e of myExp) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
   const topCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
 
-  return { u, fixedTotal, installmentsTotal, activeInstallments, extraTotal, totalIncome, spent, allowedToSpend, remaining, count: myExp.length, topCats };
+  return { u, fixedTotal, installmentsTotal, activeInstallments, extraTotal, totalIncome, spent, allowedToSpend, remaining, count: myExp.length, vrLimit, vrSpent, vrRemaining, vrCount: myVrExp.length, topCats };
 }
 
 function parseAmount(raw) {
@@ -176,6 +183,12 @@ function formatUserSummary(st, month) {
     lines.push(st.remaining >= 0
       ? `✅ Ainda pode gastar: *${brl(st.remaining)}*`
       : `⚠️ Passou *${brl(Math.abs(st.remaining))}* do planejado!`);
+  }
+  if (st.vrLimit > 0 || st.vrSpent > 0) {
+    const vrRemText = st.vrRemaining != null
+      ? (st.vrRemaining >= 0 ? ` | Restam *${brl(st.vrRemaining)}*` : ` | ⚠️ Passou ${brl(Math.abs(st.vrRemaining))}`)
+      : '';
+    lines.push(`🍽️ VR (${st.vrCount} itens): gastou ${brl(st.vrSpent)}${vrRemText}${st.vrLimit > 0 ? ` (de ${brl(st.vrLimit)})` : ''}`);
   }
   if (st.activeInstallments.length) {
     lines.push('\n*Parcelas neste mês:*');
@@ -242,10 +255,11 @@ module.exports = async (req, res) => {
         ``,
         `• \`/salario 2000\` — define seu salário fixo`,
         `• \`/extra 240\` (ou \`/extra freela 240\`) — soma renda extra recebida no mês`,
+        `• \`/vr 1000\` — define seu saldo mensal de VR/VA`,
         `• \`/fixo faculdade 380\` — adiciona gasto fixo mensal`,
         `• \`/fixos\` — vê seus fixos (\`/delfixo nome\` remove)`,
         `• \`/guardar 400\` ou \`/guardar 20%\` — meta para guardar/mês`,
-        `• *Para anotar gasto:* só escreva \`uber 22\` ou \`farmacia 45,90\``,
+        `• *Anotar gasto:* \`uber 22\` ou \`farmacia 45,90\` *(no VR: \`vr almoco 35\`)*`,
         `• \`/resumo\` — seu resumo e quanto ainda pode gastar`,
         `• \`/casal\` — resumo dos dois juntos`,
         `• \`/pagarfatura\` — quita e zera seus gastos variáveis do mês`,
@@ -296,13 +310,26 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
+    if (/^\/vr\s+/i.test(text)) {
+      const val = parseAmount(text.replace(/^\/vr\s+/i, ''));
+      if (!val) {
+        await sendTelegram(token, chatId, 'Use assim: `/vr 1000` (para anotar gasto no VR, escreva `vr almoco 35` ou `mercado 80 vr`).');
+      } else {
+        user.vrLimit = val;
+        await redisSet(dbKey, db);
+        const st = calcUserStats(db, userId, month);
+        await sendTelegram(token, chatId, `🍽️ Saldo mensal de VR de *${user.name}* salvo: *${brl(val)}*.\nRestam no mês: *${brl(st.vrRemaining ?? val)}*.\n_(Para anotar gasto no VR, mande \`vr almoco 35\` ou \`mercado 80 vr\`.)_`);
+      }
+      return res.status(200).json({ ok: true });
+    }
+
     if (/^\/(pagarfatura|zerar)$/i.test(text)) {
-      const myMonthExp = db.expenses.filter(e => e.userId === userId && e.month === month);
+      const myMonthExp = db.expenses.filter(e => e.userId === userId && e.month === month && !e.isVr);
       const totalCleared = myMonthExp.reduce((s, e) => s + Number(e.amount || 0), 0);
       if (!myMonthExp.length) {
         await sendTelegram(token, chatId, `ℹ️ *${user.name}*, você já está com os gastos variáveis zerados em ${month}.`);
       } else {
-        db.expenses = db.expenses.filter(e => !(e.userId === userId && e.month === month));
+        db.expenses = db.expenses.filter(e => !(e.userId === userId && e.month === month && !e.isVr));
         await redisSet(dbKey, db);
         const st = calcUserStats(db, userId, month);
         await sendTelegram(token, chatId, `✅ *Fatura / Gastos quitados (${user.name})!*\n• ${myMonthExp.length} lançamentos zerados (total ${brl(totalCleared)}).\n• Sua margem livre voltou para *${brl(st.allowedToSpend)}*.`);
@@ -485,30 +512,39 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    // Tentativa de registrar gasto natural (ex.: "uber 22" ou "farmacia 45,90")
+    // Tentativa de registrar gasto natural (ex.: "uber 22", "farmacia 45,90", "vr almoco 35")
     const exp = parseExpenseText(text);
     if (exp) {
-      const category = guessCategory(exp.desc);
+      const isVr = /\b(vr|va|vale\s*refeicao|vale\s*refeição|vale\s*alimentacao|vale\s*alimentação)\b/i.test(exp.desc);
+      const cleanDesc = isVr ? (exp.desc.replace(/\b(vr|va|vale\s*refeicao|vale\s*refeição|vale\s*alimentacao|vale\s*alimentação)\b/ig, '').trim() || 'Alimentação VR') : exp.desc;
+      const category = isVr ? 'VR / Alimentação' : guessCategory(cleanDesc);
       db.expenses.push({
         id: 'e_' + Date.now(),
         month,
         date: getTodayStr(),
         userId,
         userName: user.name,
-        desc: exp.desc,
+        desc: cleanDesc,
         category,
-        amount: exp.amount
+        amount: exp.amount,
+        isVr
       });
-      // Mantém histórico leve (últimos 600 lançamentos)
       if (db.expenses.length > 600) db.expenses = db.expenses.slice(-600);
       await redisSet(dbKey, db);
       const st = calcUserStats(db, userId, month);
-      const statusLine = st.remaining != null
-        ? (st.remaining >= 0
-          ? `✅ Ainda pode gastar: *${brl(st.remaining)}* (meta guardar ${brl(st.u.saveGoal)} protegida)`
-          : `⚠️ Passou *${brl(Math.abs(st.remaining))}* da sua margem do mês!`)
-        : `Total seu no mês: *${brl(st.spent)}*`;
-      await sendTelegram(token, chatId, `✅ Anotado (*${user.name}*): *${brl(exp.amount)}* — ${exp.desc} _(${category})_\n${statusLine}`);
+      if (isVr) {
+        const vrLine = st.vrRemaining != null
+          ? (st.vrRemaining >= 0 ? `🍽️ Saldo restante do VR: *${brl(st.vrRemaining)}* (de ${brl(st.vrLimit)})` : `⚠️ Passou *${brl(Math.abs(st.vrRemaining))}* do seu VR!`)
+          : `🍽️ Total gasto no VR este mês: *${brl(st.vrSpent)}* _(defina seu limite com \`/vr 1000\`)_`;
+        await sendTelegram(token, chatId, `🍽️ Anotado no VR (*${user.name}*): *${brl(exp.amount)}* — ${cleanDesc}\n${vrLine}`);
+      } else {
+        const statusLine = st.remaining != null
+          ? (st.remaining >= 0
+            ? `✅ Ainda pode gastar: *${brl(st.remaining)}* (meta guardar ${brl(st.u.saveGoal)} protegida)`
+            : `⚠️ Passou *${brl(Math.abs(st.remaining))}* da sua margem do mês!`)
+          : `Total seu no mês: *${brl(st.spent)}*`;
+        await sendTelegram(token, chatId, `✅ Anotado (*${user.name}*): *${brl(exp.amount)}* — ${cleanDesc} _(${category})_\n${statusLine}`);
+      }
     }
   } catch (e) {
     await sendTelegram(token, chatId, '⚠️ ' + e.message);
