@@ -27,6 +27,18 @@ function getTodayStr() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function addMonths(ym, offset) {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(y, m - 1 + offset, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthDiff(startYm, targetYm) {
+  const [sy, sm] = startYm.split('-').map(Number);
+  const [ty, tm] = targetYm.split('-').map(Number);
+  return (ty - sy) * 12 + (tm - sm);
+}
+
 function getRedisCreds() {
   const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
   const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
@@ -77,27 +89,37 @@ async function sendTelegram(token, chatId, text) {
 
 function ensureUser(db, userId, firstName) {
   if (!db.users[userId]) {
-    db.users[userId] = { name: firstName || 'Usuário', salary: 0, saveGoal: 0, fixed: [] };
+    db.users[userId] = { name: firstName || 'Usuário', salary: 0, saveGoal: 0, fixed: [], installments: [] };
   } else if (firstName) {
     db.users[userId].name = firstName;
   }
   if (!Array.isArray(db.users[userId].fixed)) db.users[userId].fixed = [];
+  if (!Array.isArray(db.users[userId].installments)) db.users[userId].installments = [];
   return db.users[userId];
 }
 
 function calcUserStats(db, userId, month) {
-  const u = db.users[userId] || { name: 'Usuário', salary: 0, saveGoal: 0, fixed: [] };
+  const u = db.users[userId] || { name: 'Usuário', salary: 0, saveGoal: 0, fixed: [], installments: [] };
   const fixedTotal = (u.fixed || []).reduce((s, f) => s + Number(f.amount || 0), 0);
+  const activeInstallments = (u.installments || [])
+    .map(p => {
+      const idx = monthDiff(p.startMonth, month);
+      if (idx < 0 || idx >= p.count) return null;
+      return { ...p, currentNum: idx + 1, endMonth: addMonths(p.startMonth, p.count - 1) };
+    })
+    .filter(Boolean);
+  const installmentsTotal = activeInstallments.reduce((s, p) => s + Number(p.amount || 0), 0);
+
   const myExp = db.expenses.filter(e => e.userId === userId && e.month === month);
   const spent = myExp.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const allowedToSpend = Math.max(0, Number(u.salary || 0) - fixedTotal - Number(u.saveGoal || 0));
+  const allowedToSpend = Math.max(0, Number(u.salary || 0) - fixedTotal - installmentsTotal - Number(u.saveGoal || 0));
   const remaining = Number(u.salary || 0) > 0 ? allowedToSpend - spent : null;
 
   const byCat = {};
   for (const e of myExp) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
   const topCats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
 
-  return { u, fixedTotal, spent, allowedToSpend, remaining, count: myExp.length, topCats };
+  return { u, fixedTotal, installmentsTotal, activeInstallments, spent, allowedToSpend, remaining, count: myExp.length, topCats };
 }
 
 function parseAmount(raw) {
@@ -134,7 +156,7 @@ function formatUserSummary(st, month) {
   const lines = [`📊 *Resumo de ${st.u.name}* (${month})`];
   if (st.u.salary > 0) {
     lines.push(`💵 Salário: ${brl(st.u.salary)}`);
-    lines.push(`📌 Fixos: ${brl(st.fixedTotal)} | 🐷 Meta guardar: ${brl(st.u.saveGoal)}`);
+    lines.push(`📌 Fixos: ${brl(st.fixedTotal)} | 💳 Parcelas: ${brl(st.installmentsTotal)} | 🐷 Guardar: ${brl(st.u.saveGoal)}`);
     lines.push(`🎯 Livre p/ gastar no mês: *${brl(st.allowedToSpend)}*`);
   } else {
     lines.push(`ℹ️ Configure seu salário com \`/salario 2000\` para ver sua margem livre.`);
@@ -145,8 +167,14 @@ function formatUserSummary(st, month) {
       ? `✅ Ainda pode gastar: *${brl(st.remaining)}*`
       : `⚠️ Passou *${brl(Math.abs(st.remaining))}* do planejado!`);
   }
+  if (st.activeInstallments.length) {
+    lines.push('\n*Parcelas neste mês:*');
+    for (const p of st.activeInstallments) {
+      lines.push(`• ${p.name}: ${brl(p.amount)} (${p.currentNum}/${p.count})`);
+    }
+  }
   if (st.topCats.length) {
-    lines.push('\n*Por categoria:*');
+    lines.push('\n*Gastos variáveis por categoria:*');
     for (const [cat, val] of st.topCats.slice(0, 6)) {
       const pct = st.spent > 0 ? Math.round((val / st.spent) * 100) : 0;
       lines.push(`• ${cat}: ${brl(val)} (${pct}%)`);
@@ -204,10 +232,12 @@ module.exports = async (req, res) => {
         ``,
         `• \`/salario 2000\` — define seu salário`,
         `• \`/fixo faculdade 380\` — adiciona gasto fixo mensal`,
-        `• \`/fixos\` — vê seus fixos (use \`/delfixo nome\` para remover)`,
+        `• \`/fixos\` — vê seus fixos (\`/delfixo nome\` remove)`,
+        `• \`/parcela tenis 6x 80\` — adiciona parcelamento (ou \`/parcela fatura 1x 1026,60 2027-01\`)`,
+        `• \`/parcelas\` — vê parcelas ativas e próximos meses (\`/delparcela nome\` remove)`,
         `• \`/guardar 400\` ou \`/guardar 20%\` — meta para guardar/mês`,
         `• *Para anotar gasto:* só escreva \`uber 22\` ou \`farmacia 45,90\``,
-        `• \`/resumo\` — seu resumo e quanto ainda pode gastar`,
+        `• \`/resumo\` (ou \`/resumo 2027-01\`) — seu resumo e quanto ainda pode gastar`,
         `• \`/casal\` — resumo dos dois juntos`,
         `• \`/dica\` — análise rápida da IA`,
         `• \`/desfazer\` — apaga seu último gasto`
@@ -304,30 +334,88 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    if (/^(\/resumo|resumo)$/i.test(text)) {
-      const st = calcUserStats(db, userId, month);
-      await sendTelegram(token, chatId, formatUserSummary(st, month));
+    if (/^\/parcela\s+/i.test(text)) {
+      const body = text.replace(/^\/parcela\s+/i, '').trim();
+      const m = body.match(/^(.+?)\s+(\d+)\s*x\s*(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)(?:\s+(\d{4}-\d{2}))?$/i);
+      if (!m) {
+        await sendTelegram(token, chatId, 'Use assim:\n• `/parcela tenis 6x 80` (começa neste mês)\n• `/parcela fatura_jan 1x 1026,60 2027-01` (começa em janeiro)');
+      } else {
+        const name = m[1].trim();
+        const count = Math.max(1, Math.min(48, parseInt(m[2], 10)));
+        const amount = parseAmount(m[3]);
+        const startMonth = m[4] || month;
+        const idx = user.installments.findIndex(p => p.name.toLowerCase() === name.toLowerCase() && p.startMonth === startMonth);
+        if (idx >= 0) user.installments[idx] = { name, count, amount, startMonth };
+        else user.installments.push({ name, count, amount, startMonth });
+        await redisSet(dbKey, db);
+        const endMonth = addMonths(startMonth, count - 1);
+        const st = calcUserStats(db, userId, startMonth);
+        await sendTelegram(token, chatId, `💳 Parcelamento salvo para *${user.name}*:\n• ${name}: *${count}x de ${brl(amount)}* (${startMonth} até ${endMonth})\n• Livre p/ gastar em ${startMonth}: *${brl(st.allowedToSpend)}*`);
+      }
       return res.status(200).json({ ok: true });
     }
 
-    if (/^(\/casal|casal)$/i.test(text)) {
+    if (/^\/delparcela\s+/i.test(text)) {
+      const target = text.replace(/^\/delparcela\s+/i, '').trim().toLowerCase();
+      const before = user.installments.length;
+      user.installments = user.installments.filter(p => !p.name.toLowerCase().includes(target));
+      await redisSet(dbKey, db);
+      await sendTelegram(token, chatId, user.installments.length < before ? `🗑️ Parcelamento removido para *${user.name}*.` : `Não encontrei parcelamento com "${target}".`);
+      return res.status(200).json({ ok: true });
+    }
+
+    if (/^\/parcelas$/i.test(text)) {
+      const lines = [`💳 *Parcelamentos de ${user.name}*`];
+      const upcoming = user.installments.filter(p => addMonths(p.startMonth, p.count - 1) >= month);
+      if (!upcoming.length) {
+        lines.push('Nenhum parcelamento ativo. Use `/parcela tenis 6x 80`.');
+      } else {
+        for (const p of upcoming) {
+          const endM = addMonths(p.startMonth, p.count - 1);
+          const idx = monthDiff(p.startMonth, month);
+          const tag = idx >= 0 ? `(${idx + 1}/${p.count})` : `(inicia ${p.startMonth})`;
+          lines.push(`• ${p.name}: *${brl(p.amount)}* ${tag} — até ${endM}`);
+        }
+        lines.push('\n*Comprometido nos próximos meses:*');
+        for (let off = 0; off < 4; off++) {
+          const ym = addMonths(month, off);
+          const st = calcUserStats(db, userId, ym);
+          lines.push(`• ${ym}: ${brl(st.installmentsTotal)} em parcelas (livre p/ gastar: ${brl(st.allowedToSpend)})`);
+        }
+      }
+      await sendTelegram(token, chatId, lines.join('\n'));
+      return res.status(200).json({ ok: true });
+    }
+
+    if (/^(\/resumo|resumo)(?:\s+(\d{4}-\d{2}))?$/i.test(text)) {
+      const mMatch = text.match(/(\d{4}-\d{2})/);
+      const targetMonth = mMatch ? mMatch[1] : month;
+      const st = calcUserStats(db, userId, targetMonth);
+      await sendTelegram(token, chatId, formatUserSummary(st, targetMonth));
+      return res.status(200).json({ ok: true });
+    }
+
+    if (/^(\/casal|casal)(?:\s+(\d{4}-\d{2}))?$/i.test(text)) {
+      const mMatch = text.match(/(\d{4}-\d{2})/);
+      const targetMonth = mMatch ? mMatch[1] : month;
       const ids = Object.keys(db.users);
       if (!ids.length) {
         await sendTelegram(token, chatId, 'Ainda não há dados cadastrados no grupo.');
       } else {
-        let totSal = 0, totFix = 0, totSave = 0, totSpent = 0;
-        const lines = [`💑 *Resumo do Casal* (${month})\n`];
+        let totSal = 0, totFix = 0, totInst = 0, totSave = 0, totSpent = 0;
+        const lines = [`💑 *Resumo do Casal* (${targetMonth})\n`];
         for (const id of ids) {
-          const st = calcUserStats(db, id, month);
+          const st = calcUserStats(db, id, targetMonth);
           totSal += Number(st.u.salary || 0);
           totFix += st.fixedTotal;
+          totInst += st.installmentsTotal;
           totSave += Number(st.u.saveGoal || 0);
           totSpent += st.spent;
           lines.push(`• *${st.u.name}:* gastou ${brl(st.spent)}${st.remaining != null ? ` (restam ${brl(st.remaining)})` : ''}`);
         }
-        const totFree = Math.max(0, totSal - totFix - totSave);
+        const totFree = Math.max(0, totSal - totFix - totInst - totSave);
         lines.push(`\n💵 Renda somada: ${brl(totSal)}`);
-        lines.push(`📌 Fixos: ${brl(totFix)} | 🐷 Meta guardar: ${brl(totSave)}`);
+        lines.push(`📌 Fixos: ${brl(totFix)} | 💳 Parcelas: ${brl(totInst)} | 🐷 Guardar: ${brl(totSave)}`);
         lines.push(`🧾 Gasto variável total: *${brl(totSpent)}*`);
         if (totSal > 0) lines.push(`✅ Saldo livre do casal: *${brl(totFree - totSpent)}*`);
         await sendTelegram(token, chatId, lines.join('\n'));
