@@ -2,6 +2,58 @@ const portfolio = require('../scripts/alert-portfolio.json');
 
 const brl = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
+async function fetchPluggyInvestments() {
+  const clientId = String(process.env.PLUGGY_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.PLUGGY_CLIENT_SECRET || '').trim();
+  const itemIds = String(process.env.PLUGGY_ITEM_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!clientId || !clientSecret || !itemIds.length) return null;
+
+  try {
+    const authRes = await fetch('https://api.pluggy.ai/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ clientId, clientSecret })
+    });
+    const authJson = await authRes.json().catch(() => ({}));
+    if (!authRes.ok || !authJson.apiKey) return null;
+
+    const prevMap = new Map(portfolio.investments.map(i => [i.ticker, i]));
+    const merged = new Map();
+    await Promise.all(itemIds.map(async itemId => {
+      const r = await fetch(`https://api.pluggy.ai/investments?itemId=${encodeURIComponent(itemId)}&pageSize=100`, {
+        headers: { 'X-API-KEY': authJson.apiKey },
+        signal: AbortSignal.timeout(6000)
+      }).catch(() => null);
+      if (!r || !r.ok) return;
+      const j = await r.json().catch(() => ({}));
+      for (const iv of j.results || []) {
+        if ((iv.type !== 'EQUITY' && iv.type !== 'ETF') || !iv.code || Number(iv.quantity || 0) <= 0) continue;
+        const ticker = String(iv.code).trim().toUpperCase();
+        const qty = Math.round(Number(iv.quantity));
+        if (merged.has(ticker)) {
+          merged.get(ticker).qty += qty;
+        } else {
+          const old = prevMap.get(ticker);
+          const kind = iv.type === 'ETF' ? 'ETF' : (iv.subtype === 'REAL_ESTATE_FUND' ? 'FII' : 'Ação');
+          merged.set(ticker, {
+            ticker,
+            kind: old?.kind || kind,
+            qty,
+            avgPrice: old?.avgPrice || Number(iv.value || 0),
+            targetPrice: old?.targetPrice ?? null,
+            note: old?.note || ''
+          });
+        }
+      }
+    }));
+    const list = [...merged.values()];
+    return list.length ? list : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchYahooQuote(ticker) {
   const clean = String(ticker || '').trim().toUpperCase().replace(/[^A-Z0-9.]/g, '');
   const symbol = clean.includes('.') ? clean : `${clean}.SA`;
@@ -26,7 +78,7 @@ async function fetchYahooQuote(ticker) {
   };
 }
 
-function buildPlan(aporte, invRows, watchRows) {
+function buildPlan(aporte, invRows, watchRows, syncedLive = false) {
   const candidates = invRows
     .filter(r => r.price && r.kind !== 'ETF' && (r.belowCeiling || r.belowAvg))
     .sort((a, b) => (b.marginPct || 0) - (a.marginPct || 0) || (b.dyPct || 0) - (a.dyPct || 0));
@@ -48,7 +100,7 @@ function buildPlan(aporte, invRows, watchRows) {
 
   const lines = [];
   const today = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  lines.push(`📊 *Aporte B3* (${today})`);
+  lines.push(`📊 *Aporte B3* (${today})${syncedLive ? ' • 🔄 Pluggy ao vivo' : ''}`);
   lines.push(`💰 Saldo informado: *${brl(aporte)}*\n`);
 
   lines.push('*Sua Carteira Hoje:*');
@@ -56,7 +108,7 @@ function buildPlan(aporte, invRows, watchRows) {
     if (!r.price) { lines.push(`• ${r.ticker}: sem cotação`); continue; }
     const tag = r.belowCeiling ? `🟢 Teto ${brl(r.ceiling)} (+${r.marginPct}%)` : (r.belowAvg ? '🟡 abaixo do PM' : '⚪ acima');
     const cheap52 = r.pos52 != null && r.pos52 <= 25 ? ' 🔥mín52s' : '';
-    lines.push(`• *${r.ticker}* — ${brl(r.price)} | PM ${brl(r.avgPrice)} | DY ${r.dyPct}% | ${tag}${cheap52}`);
+    lines.push(`• *${r.ticker}* (${r.qty}x) — ${brl(r.price)} | PM ${brl(r.avgPrice)} | DY ${r.dyPct}% | ${tag}${cheap52}`);
   }
 
   const radarOpps = watchRows
@@ -115,7 +167,12 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const allTickers = [...new Set([...portfolio.investments.map(i => i.ticker), ...portfolio.watchlist.map(w => w.ticker)])];
+    const liveInvs = await fetchPluggyInvestments();
+    const invList = liveInvs || portfolio.investments;
+    const invSet = new Set(invList.map(i => i.ticker));
+    const watchList = portfolio.watchlist.filter(w => !invSet.has(w.ticker));
+
+    const allTickers = [...new Set([...invList.map(i => i.ticker), ...watchList.map(w => w.ticker)])];
     const quoteMap = {};
     await Promise.all(allTickers.map(async t => {
       try { const q = await fetchYahooQuote(t); if (q) quoteMap[q.ticker] = q; } catch {}
@@ -137,7 +194,7 @@ module.exports = async (req, res) => {
       };
     };
 
-    const reply = buildPlan(aporte, portfolio.investments.map(enrich), portfolio.watchlist.map(enrich));
+    const reply = buildPlan(aporte, invList.map(enrich), watchList.map(enrich), Boolean(liveInvs));
     await sendTelegram(token, chatId, reply);
   } catch (e) {
     await sendTelegram(token, chatId, 'Erro ao consultar cotações agora: ' + e.message);
