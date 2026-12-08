@@ -1,4 +1,4 @@
-name: Disparo de Aporte B3 (WhatsApp)
+name: Disparo de Aporte B3 (Telegram)
 
 on:
   workflow_dispatch:

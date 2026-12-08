@@ -1,20 +1,32 @@
 {
   "defaultAporte": 190,
   "investments": [
-    { "ticker": "TAEE11", "kind": "Ação", "qty": 5, "avgPrice": 41.57, "targetPrice": null },
-    { "ticker": "KNCR11", "kind": "FII", "qty": 2, "avgPrice": 103.45, "targetPrice": null },
-    { "ticker": "BBDC4", "kind": "Ação", "qty": 10, "avgPrice": 14.32, "targetPrice": null },
-    { "ticker": "BTLG11", "kind": "FII", "qty": 2, "avgPrice": 97.90, "targetPrice": null },
-    { "ticker": "WRLD11", "kind": "ETF", "qty": 2, "avgPrice": 159.22, "targetPrice": null },
-    { "ticker": "CXSE3", "kind": "Ação", "qty": 15, "avgPrice": 21.58, "targetPrice": null },
-    { "ticker": "MXRF11", "kind": "FII", "qty": 90, "avgPrice": 8.70, "targetPrice": null }
+    { "ticker": "TAEE11", "kind": "Ação", "qty": 5, "avgPrice": 41.57, "targetPrice": null, "note": "Taesa" },
+    { "ticker": "KNCR11", "kind": "FII", "qty": 2, "avgPrice": 103.45, "targetPrice": null, "note": "Kinea Rendimentos" },
+    { "ticker": "BBDC4", "kind": "Ação", "qty": 10, "avgPrice": 14.32, "targetPrice": null, "note": "Bradesco" },
+    { "ticker": "BTLG11", "kind": "FII", "qty": 2, "avgPrice": 97.90, "targetPrice": null, "note": "BTG Logística" },
+    { "ticker": "WRLD11", "kind": "ETF", "qty": 2, "avgPrice": 159.22, "targetPrice": null, "note": "ETF Global" },
+    { "ticker": "CXSE3", "kind": "Ação", "qty": 15, "avgPrice": 21.58, "targetPrice": null, "note": "Caixa Seguridade" },
+    { "ticker": "MXRF11", "kind": "FII", "qty": 90, "avgPrice": 8.70, "targetPrice": null, "note": "Maxi Renda" }
   ],
   "watchlist": [
-    { "ticker": "XPML11", "kind": "FII", "targetPrice": null },
-    { "ticker": "BBAS3", "kind": "Ação", "targetPrice": null },
-    { "ticker": "ITSA4", "kind": "Ação", "targetPrice": null },
-    { "ticker": "VIVT3", "kind": "Ação", "targetPrice": null },
-    { "ticker": "EGIE3", "kind": "Ação", "targetPrice": null },
-    { "ticker": "CPLE3", "kind": "Ação", "targetPrice": null }
+    { "ticker": "XPML11", "kind": "FII", "targetPrice": null, "note": "FII Shoppings" },
+    { "ticker": "BBAS3", "kind": "Ação", "targetPrice": null, "note": "Banco do Brasil" },
+    { "ticker": "ITSA4", "kind": "Ação", "targetPrice": null, "note": "Itaúsa" },
+    { "ticker": "VIVT3", "kind": "Ação", "targetPrice": null, "note": "Telefônica Brasil" },
+    { "ticker": "EGIE3", "kind": "Ação", "targetPrice": null, "note": "Engie Brasil" },
+    { "ticker": "CPLE3", "kind": "Ação", "targetPrice": null, "note": "Copel" },
+    { "ticker": "CSMG3", "kind": "Ação", "targetPrice": null, "note": "Copasa" },
+    { "ticker": "ECOR3", "kind": "Ação", "targetPrice": null, "note": "EcoRodovias" },
+    { "ticker": "MULT3", "kind": "Ação", "targetPrice": null, "note": "Multiplan" },
+    { "ticker": "KLBN3", "kind": "Ação", "targetPrice": null, "note": "Klabin" },
+    { "ticker": "MYPK3", "kind": "Ação", "targetPrice": null, "note": "Iochpe-Maxion" },
+    { "ticker": "R1IN34", "kind": "BDR", "targetPrice": null, "note": "Realty Income BDR" },
+    { "ticker": "ABBV34", "kind": "BDR", "targetPrice": null, "note": "AbbVie BDR" },
+    { "ticker": "PGCO34", "kind": "BDR", "targetPrice": null, "note": "Procter & Gamble BDR" },
+    { "ticker": "MCDC34", "kind": "BDR", "targetPrice": null, "note": "McDonald's BDR" },
+    { "ticker": "QCOM34", "kind": "BDR", "targetPrice": null, "note": "Qualcomm BDR" },
+    { "ticker": "SAPP34", "kind": "BDR", "targetPrice": null, "note": "SAP BDR" },
+    { "ticker": "TSMC34", "kind": "BDR", "targetPrice": null, "note": "TSMC BDR" }
   ]
 }

@@ -29,6 +29,8 @@ async function fetchYahooQuote(ticker) {
   return {
     ticker: clean,
     price: Number(price.toFixed(2)),
+    low52: typeof meta.fiftyTwoWeekLow === 'number' ? Number(meta.fiftyTwoWeekLow.toFixed(2)) : null,
+    high52: typeof meta.fiftyTwoWeekHigh === 'number' ? Number(meta.fiftyTwoWeekHigh.toFixed(2)) : null,
     divs12m: Number(divs.toFixed(4)),
     dyPct: Number(dyPct.toFixed(2)),
     bazinPrice: bazinPrice != null ? Number(bazinPrice.toFixed(2)) : null
@@ -63,15 +65,21 @@ function buildPlan(aporte, invRows, watchRows) {
   lines.push('*Sua Carteira Hoje:*');
   for (const r of invRows) {
     if (!r.price) { lines.push(`• ${r.ticker}: sem cotação`); continue; }
-    const tag = r.belowCeiling ? '🟢 abaixo do teto' : (r.belowAvg ? '🟡 abaixo do PM' : '⚪ acima');
-    lines.push(`• *${r.ticker}* — ${brl(r.price)} (PM ${brl(r.avgPrice)} | DY ${r.dyPct}%) ${tag}`);
+    const tag = r.belowCeiling ? `🟢 Teto ${brl(r.ceiling)} (+${r.marginPct}%)` : (r.belowAvg ? '🟡 abaixo do PM' : '⚪ acima do teto');
+    const cheap52 = r.pos52 != null && r.pos52 <= 25 ? ' 🔥mín52s' : '';
+    lines.push(`• *${r.ticker}* — ${brl(r.price)} | PM ${brl(r.avgPrice)} | DY ${r.dyPct}% | ${tag}${cheap52}`);
   }
 
-  const radarOpps = watchRows.filter(r => r.price && r.belowCeiling).sort((a, b) => (b.marginPct || 0) - (a.marginPct || 0)).slice(0, 3);
+  const radarOpps = watchRows
+    .filter(r => r.price && r.belowCeiling && r.dyPct >= 5)
+    .sort((a, b) => (b.marginPct || 0) - (a.marginPct || 0))
+    .slice(0, 5);
   if (radarOpps.length) {
-    lines.push('\n*Radar Abaixo do Teto Bazin:*');
+    lines.push('\n*Radar de Dividendos (Abaixo do Teto Bazin 6%):*');
     for (const r of radarOpps) {
-      lines.push(`• *${r.ticker}* — ${brl(r.price)} (Teto ${brl(r.ceiling)} | DY ${r.dyPct}%)`);
+      const label = r.note ? ` (${r.note})` : '';
+      const range = r.low52 && r.high52 ? ` | 52s: ${brl(r.low52)}–${brl(r.high52)}` : '';
+      lines.push(`• *${r.ticker}*${label} — ${brl(r.price)} vs Teto ${brl(r.ceiling)} (+${r.marginPct}%) | DY ${r.dyPct}%${range}`);
     }
   }
 
@@ -177,9 +185,15 @@ async function main() {
     const ceiling = item.targetPrice || q.bazinPrice || null;
     const price = q.price ?? null;
     const marginPct = price && ceiling ? Number((((ceiling - price) / price) * 100).toFixed(1)) : null;
+    const pos52 = (price != null && q.low52 != null && q.high52 != null && q.high52 > q.low52)
+      ? Math.round(((price - q.low52) / (q.high52 - q.low52)) * 100)
+      : null;
     return {
       ...item,
       price,
+      low52: q.low52 ?? null,
+      high52: q.high52 ?? null,
+      pos52,
       dyPct: q.dyPct ?? 0,
       ceiling,
       marginPct,
