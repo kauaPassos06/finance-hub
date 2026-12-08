@@ -1,0 +1,7 @@
+data/pluggy-config.json
+data/ai-config.json
+data/telegram-config.json
+data/finances.json
+scripts/__pycache__/
+*.pyc
+node_modules/

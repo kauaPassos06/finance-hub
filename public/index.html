@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patrimônio &amp; Dividendos B3</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>Patrimônio &amp; Dividendos</strong>
+      <span>Caixinha Nubank • Ações • ETFs • Oportunidades B3</span>
+    </div>
+    <nav class="tabs" id="navTabs">
+      <button class="tab active" data-tab="resumo">Patrimônio</button>
+      <button class="tab" data-tab="proventos">Renda &amp; Projeção</button>
+      <button class="tab" data-tab="carteira">Carteira &amp; Radar</button>
+      <button class="tab" data-tab="gastos">Gastos &amp; Fluxo</button>
+      <button class="tab" data-tab="ia">Consultor IA</button>
+    </nav>
+    <div class="top-actions">
+      <button class="btn primary" id="refreshAllBtn">Atualizar B3</button>
+      <button class="btn" id="clearDemoBtn" title="Apagar dados de exemplo para começar do zero">Limpar exemplos</button>
+      <button class="btn" id="themeBtn" title="Alternar tema">◐</button>
+    </div>
+  </header>
+
+  <main class="container" id="app"></main>
+
+  <script src="app.js"></script>
+</body>
+</html>

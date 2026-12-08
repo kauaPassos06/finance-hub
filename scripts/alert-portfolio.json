@@ -1,0 +1,20 @@
+{
+  "defaultAporte": 190,
+  "investments": [
+    { "ticker": "TAEE11", "kind": "Ação", "qty": 5, "avgPrice": 41.57, "targetPrice": null },
+    { "ticker": "KNCR11", "kind": "FII", "qty": 2, "avgPrice": 103.45, "targetPrice": null },
+    { "ticker": "BBDC4", "kind": "Ação", "qty": 10, "avgPrice": 14.32, "targetPrice": null },
+    { "ticker": "BTLG11", "kind": "FII", "qty": 2, "avgPrice": 97.90, "targetPrice": null },
+    { "ticker": "WRLD11", "kind": "ETF", "qty": 2, "avgPrice": 159.22, "targetPrice": null },
+    { "ticker": "CXSE3", "kind": "Ação", "qty": 15, "avgPrice": 21.58, "targetPrice": null },
+    { "ticker": "MXRF11", "kind": "FII", "qty": 90, "avgPrice": 8.70, "targetPrice": null }
+  ],
+  "watchlist": [
+    { "ticker": "XPML11", "kind": "FII", "targetPrice": null },
+    { "ticker": "BBAS3", "kind": "Ação", "targetPrice": null },
+    { "ticker": "ITSA4", "kind": "Ação", "targetPrice": null },
+    { "ticker": "VIVT3", "kind": "Ação", "targetPrice": null },
+    { "ticker": "EGIE3", "kind": "Ação", "targetPrice": null },
+    { "ticker": "CPLE3", "kind": "Ação", "targetPrice": null }
+  ]
+}

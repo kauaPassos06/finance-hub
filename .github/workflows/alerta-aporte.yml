@@ -1,0 +1,28 @@
+name: Disparo de Aporte B3 (WhatsApp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      aporte_valor:
+        description: 'Quanto você tem para aportar hoje? (R$)'
+        required: true
+        default: '190'
+
+jobs:
+  alerta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Calcular e enviar alerta no WhatsApp
+        env:
+          APORTE_VALOR: ${{ github.event.inputs.aporte_valor || '190' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          WHATSAPP_APIKEY: ${{ secrets.WHATSAPP_APIKEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/aporte-alert.js
